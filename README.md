@@ -1,4 +1,4 @@
-# Polyrhythm Trainer User Manual
+# Polyrhythm Trainer
 
 ## 1. Running the App
 
