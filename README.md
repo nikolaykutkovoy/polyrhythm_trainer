@@ -9,7 +9,7 @@
 3. Go to the project folder:
 
    ```powershell
-   cd "C:\Users\nikol\OneDrive\Документы\polyrhythm_trainer"
+   cd "C:\path\to\polyrhythm_trainer"
    ```
 
 4. Install dependencies:
@@ -28,6 +28,7 @@
 
 Notes:
 
+- Replace `C:\path\to\polyrhythm_trainer` with the folder where you cloned or unpacked the project.
 - If `npm` is blocked by PowerShell execution policy, use `npm.cmd` as shown above.
 - If Node is already on `PATH`, these also work:
 
@@ -59,6 +60,10 @@ Notes:
    ```
 
 6. Open the local URL shown in the terminal, usually `http://localhost:5173`.
+
+Note:
+
+- Replace `/path/to/polyrhythm_trainer` with the folder where you cloned or unpacked the project.
 
 ### Production Build
 
