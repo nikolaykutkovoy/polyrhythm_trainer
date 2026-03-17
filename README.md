@@ -9,19 +9,19 @@
 3. Go to the project folder:
 
    ```powershell
-   cd "C:\Users\nikol\OneDrive\Документы\polyrhythm_trainer"
+   cd <project-folder>
    ```
 
 4. Install dependencies:
 
    ```powershell
-   & "C:\Program Files\nodejs\npm.cmd" install
+   npm.cmd install
    ```
 
 5. Start the development server:
 
    ```powershell
-   & "C:\Program Files\nodejs\npm.cmd" run dev
+   npm.cmd run dev
    ```
 
 6. Open the local URL shown in the terminal, usually `http://localhost:5173`.
@@ -43,7 +43,7 @@ Notes:
 3. Go to the project folder:
 
    ```bash
-   cd /path/to/polyrhythm_trainer
+   cd <project-folder>
    ```
 
 4. Install dependencies:
