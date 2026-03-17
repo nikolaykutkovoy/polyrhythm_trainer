@@ -1,5 +1,6 @@
+import { memo } from 'react';
 import { PatternInputs } from './PatternInputs';
-import type { AppSettings, Mode, Preset, SubdivisionKey } from '../lib/types';
+import type { AppSettings, LayerId, Mode, Preset, SubdivisionKey } from '../lib/types';
 
 interface SubdivisionOption {
   key: SubdivisionKey;
@@ -7,36 +8,47 @@ interface SubdivisionOption {
   shortLabel: string;
 }
 
+interface LayerFormState {
+  id: LayerId;
+  base: number;
+  pattern: string;
+  measureLabel: string;
+  defaultPattern: string;
+  baseError?: string;
+  patternError?: string;
+  removable: boolean;
+}
+
 interface ControlPanelProps {
   settings: AppSettings;
   presets: Preset[];
-  subdivisionOptions: SubdivisionOption[];
-  errors: Partial<Record<'bpm' | 'baseA' | 'baseB' | 'patternA' | 'patternB', string>>;
-  measureLabelA: string;
-  measureLabelB: string;
-  defaultPatternA: string;
-  defaultPatternB: string;
+  subdivisionOptions: readonly SubdivisionOption[];
+  bpmError?: string;
+  layerForms: LayerFormState[];
+  canAddLayer: boolean;
   onModeChange: (mode: Mode) => void;
   onSubdivisionChange: (subdivision: SubdivisionKey) => void;
   onBpmChange: (value: number) => void;
-  onBaseChange: (layer: 'A' | 'B', value: number) => void;
-  onPatternChange: (layer: 'A' | 'B', value: string) => void;
+  onAddLayer: () => void;
+  onRemoveLayer: (index: number) => void;
+  onBaseChange: (index: number, value: number) => void;
+  onPatternChange: (index: number, value: string) => void;
   onPresetSelect: (preset: Preset) => void;
   onTapTempo: () => void;
 }
 
-export function ControlPanel({
+export const ControlPanel = memo(function ControlPanel({
   settings,
   presets,
   subdivisionOptions,
-  errors,
-  measureLabelA,
-  measureLabelB,
-  defaultPatternA,
-  defaultPatternB,
+  bpmError,
+  layerForms,
+  canAddLayer,
   onModeChange,
   onSubdivisionChange,
   onBpmChange,
+  onAddLayer,
+  onRemoveLayer,
   onBaseChange,
   onPatternChange,
   onPresetSelect,
@@ -105,7 +117,7 @@ export function ControlPanel({
               min={20}
               max={320}
               step={1}
-              className={errors.bpm ? 'input error' : 'input'}
+              className={bpmError ? 'input error' : 'input'}
               value={settings.bpm}
               onChange={(event) => onBpmChange(Number.parseInt(event.target.value || '0', 10))}
             />
@@ -113,58 +125,84 @@ export function ControlPanel({
               Tap
             </button>
           </div>
-          {errors.bpm ? <p className="field-error">{errors.bpm}</p> : null}
-        </div>
-
-        <div className="field">
-          <label htmlFor="base-a">Layer A beats / measure</label>
-          <input
-            id="base-a"
-            type="number"
-            min={2}
-            step={1}
-            className={errors.baseA ? 'input error' : 'input'}
-            value={settings.baseA}
-            onChange={(event) => onBaseChange('A', Number.parseInt(event.target.value || '0', 10))}
-          />
-          {errors.baseA ? <p className="field-error">{errors.baseA}</p> : null}
-        </div>
-
-        <div className="field">
-          <label htmlFor="base-b">Layer B beats / measure</label>
-          <input
-            id="base-b"
-            type="number"
-            min={2}
-            step={1}
-            className={errors.baseB ? 'input error' : 'input'}
-            value={settings.baseB}
-            onChange={(event) => onBaseChange('B', Number.parseInt(event.target.value || '0', 10))}
-          />
-          {errors.baseB ? <p className="field-error">{errors.baseB}</p> : null}
+          {bpmError ? <p className="field-error">{bpmError}</p> : null}
         </div>
       </div>
 
-      {settings.mode === 'complex' ? (
-        <PatternInputs
-          patternA={settings.patternA}
-          patternB={settings.patternB}
-          errorA={errors.patternA}
-          errorB={errors.patternB}
-          measureLabelA={measureLabelA}
-          measureLabelB={measureLabelB}
-          placeholderA={defaultPatternA}
-          placeholderB={defaultPatternB}
-          onChange={onPatternChange}
-        />
-      ) : (
-        <div className="basic-note">
-          <p>
-            Basic mode clicks the downbeat of each repeating measure. The subdivision lane carries
-            the constant pulse underneath it.
-          </p>
+      <div className="layer-toolbar">
+        <div>
+          <span className="meta-label">Layers</span>
+          <p className="field-note">Build between 2 and 5 simultaneous rhythm layers.</p>
         </div>
-      )}
+        <button
+          type="button"
+          className="secondary-button"
+          onClick={onAddLayer}
+          disabled={!canAddLayer}
+        >
+          Add layer
+        </button>
+      </div>
+
+      <div className="layer-stack">
+        {layerForms.map((layer, index) => (
+          <div key={layer.id} className="layer-card">
+            <div className="layer-card-header">
+              <div>
+                <strong>{`Layer ${layer.id}`}</strong>
+                <p className="field-note">{`Measure ${layer.measureLabel}`}</p>
+              </div>
+              {layer.removable ? (
+                <button
+                  type="button"
+                  className="mute-button"
+                  onClick={() => onRemoveLayer(index)}
+                >
+                  Remove
+                </button>
+              ) : null}
+            </div>
+
+            <div className="layer-card-grid">
+              <div className="field">
+                <label htmlFor={`base-${layer.id.toLowerCase()}`}>Beats / measure</label>
+                <input
+                  id={`base-${layer.id.toLowerCase()}`}
+                  type="number"
+                  min={2}
+                  step={1}
+                  className={layer.baseError ? 'input error' : 'input'}
+                  value={layer.base}
+                  onChange={(event) =>
+                    onBaseChange(index, Number.parseInt(event.target.value || '0', 10))
+                  }
+                />
+                {layer.baseError ? <p className="field-error">{layer.baseError}</p> : null}
+              </div>
+
+              {settings.mode === 'complex' ? (
+                <PatternInputs
+                  layerId={layer.id}
+                  pattern={layer.pattern}
+                  error={layer.patternError}
+                  measureLabel={layer.measureLabel}
+                  placeholder={layer.defaultPattern}
+                  onChange={(value) => onPatternChange(index, value)}
+                />
+              ) : (
+                <div className="basic-note">
+                  <p>Basic mode plays this layer only on each measure downbeat.</p>
+                </div>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <p className="hint-text">
+        Presets load two-layer starting points. In complex mode, patterns use additive note values
+        like <code>3/8+3/8+2/8</code> or <code>1/4+1/4+1/2</code>.
+      </p>
     </div>
   );
-}
+});

@@ -1,20 +1,23 @@
-import { fractionToIntegerSteps, lcm, lcmMany } from './math';
+import { fractionToIntegerSteps, lcmMany } from './math';
 import type {
   LayerTimeline,
   ParsedPattern,
   TimelineBuildInput,
   TimelineEvent,
   TimelineModel,
+  TrackId,
 } from './types';
 
-const EVENT_LAYER_ORDER = {
-  subdivision: 0,
-  A: 1,
-  B: 2,
-} as const;
+function getEventLayerOrder(trackId: TrackId, layerIds: string[]): number {
+  if (trackId === 'subdivision') {
+    return 0;
+  }
+
+  return layerIds.indexOf(trackId) + 1;
+}
 
 function buildLayerTimeline(
-  id: 'A' | 'B',
+  id: LayerTimeline['id'],
   base: number,
   cyclePulses: number,
   stepsPerPulse: number,
@@ -77,10 +80,7 @@ function buildLayerEvents(
   }));
 }
 
-function buildSubdivisionEvents(
-  totalSteps: number,
-  stepsPerPulse: number,
-): TimelineEvent[] {
+function buildSubdivisionEvents(totalSteps: number, stepsPerPulse: number): TimelineEvent[] {
   return Array.from({ length: totalSteps }, (_, stepIndex) => ({
     id: `subdivision-${stepIndex}`,
     stepIndex,
@@ -93,53 +93,56 @@ function buildSubdivisionEvents(
   }));
 }
 
+function buildAlignmentSteps(layers: LayerTimeline[]): number[] {
+  const hitCounts = new Map<number, number>();
+
+  for (const layer of layers) {
+    for (const stepIndex of new Set(layer.activeSteps)) {
+      hitCounts.set(stepIndex, (hitCounts.get(stepIndex) ?? 0) + 1);
+    }
+  }
+
+  return [...hitCounts.entries()]
+    .filter(([, count]) => count > 1)
+    .map(([stepIndex]) => stepIndex)
+    .sort((left, right) => left - right);
+}
+
 export function buildTimeline(input: TimelineBuildInput): TimelineModel {
-  const cyclePulses = lcm(input.baseA, input.baseB);
-  const patternDenominators = [
-    ...(input.patternA?.segments.map((segment) => segment.denominator) ?? []),
-    ...(input.patternB?.segments.map((segment) => segment.denominator) ?? []),
-  ];
-  const masterDenominator = lcmMany([
-    input.subdivisionDenominator,
-    ...patternDenominators,
-  ]);
+  const cyclePulses = lcmMany(input.layers.map((layer) => layer.base));
+  const patternDenominators = input.layers.flatMap(
+    (layer) => layer.pattern?.segments.map((segment) => segment.denominator) ?? [],
+  );
+  const masterDenominator = lcmMany([input.subdivisionDenominator, ...patternDenominators]);
   const stepsPerPulse = masterDenominator / input.subdivisionDenominator;
   const totalSteps = cyclePulses * stepsPerPulse;
   const stepDurationSeconds = (60 / input.bpm) / stepsPerPulse;
   const totalDurationSeconds = totalSteps * stepDurationSeconds;
 
-  const layerA = buildLayerTimeline(
-    'A',
-    input.baseA,
-    cyclePulses,
-    stepsPerPulse,
-    masterDenominator,
-    input.subdivisionDenominator,
-    input.mode === 'complex' ? input.patternA : undefined,
-  );
-  const layerB = buildLayerTimeline(
-    'B',
-    input.baseB,
-    cyclePulses,
-    stepsPerPulse,
-    masterDenominator,
-    input.subdivisionDenominator,
-    input.mode === 'complex' ? input.patternB : undefined,
+  const layers = input.layers.map((layer) =>
+    buildLayerTimeline(
+      layer.id,
+      layer.base,
+      cyclePulses,
+      stepsPerPulse,
+      masterDenominator,
+      input.subdivisionDenominator,
+      input.mode === 'complex' ? layer.pattern : undefined,
+    ),
   );
 
   const subdivisionSteps = Array.from({ length: totalSteps }, (_, step) => step);
-  const layerBActiveSet = new Set(layerB.activeSteps);
-  const alignmentSteps = layerA.activeSteps.filter((step) => layerBActiveSet.has(step));
+  const alignmentSteps = buildAlignmentSteps(layers);
+  const layerIds = layers.map((layer) => layer.id);
   const audioEvents = [
     ...buildSubdivisionEvents(totalSteps, stepsPerPulse),
-    ...buildLayerEvents(layerA, stepsPerPulse, input.mode === 'complex'),
-    ...buildLayerEvents(layerB, stepsPerPulse, input.mode === 'complex'),
+    ...layers.flatMap((layer) => buildLayerEvents(layer, stepsPerPulse, input.mode === 'complex')),
   ].sort((left, right) => {
     if (left.stepIndex !== right.stepIndex) {
       return left.stepIndex - right.stepIndex;
     }
 
-    return EVENT_LAYER_ORDER[left.layer] - EVENT_LAYER_ORDER[right.layer];
+    return getEventLayerOrder(left.layer, layerIds) - getEventLayerOrder(right.layer, layerIds);
   });
 
   return {
@@ -153,8 +156,7 @@ export function buildTimeline(input: TimelineBuildInput): TimelineModel {
     totalSteps,
     totalDurationSeconds,
     stepDurationSeconds,
-    layerA,
-    layerB,
+    layers,
     subdivisionSteps,
     alignmentSteps,
     audioEvents,

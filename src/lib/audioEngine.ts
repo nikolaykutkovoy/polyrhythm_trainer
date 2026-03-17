@@ -1,7 +1,10 @@
 import { mod } from './math';
+import {
+  DEFAULT_TRACKS,
+  TRACK_IDS,
+} from './types';
 import type {
   PlayheadSnapshot,
-  SoundId,
   TimelineEvent,
   TimelineModel,
   TrackId,
@@ -16,16 +19,19 @@ const LOOKAHEAD_MS = 25;
 const SCHEDULE_AHEAD_SECONDS = 0.15;
 
 const TRACK_TUNING: Record<TrackId, number> = {
-  A: 1.08,
-  B: 0.92,
+  A: 1.12,
+  B: 0.96,
+  C: 1.28,
+  D: 0.82,
+  E: 1.46,
   subdivision: 1.24,
 };
 
-const DEFAULT_TRACKS: Record<TrackId, TrackSettings> = {
-  A: { muted: false, volume: 0.92, sound: 'cowbell' },
-  B: { muted: false, volume: 0.9, sound: 'woodblock' },
-  subdivision: { muted: false, volume: 0.42, sound: 'click' },
-};
+function cloneTrackSettings(source: Record<TrackId, TrackSettings>): Record<TrackId, TrackSettings> {
+  return Object.fromEntries(
+    TRACK_IDS.map((trackId) => [trackId, { ...source[trackId] }]),
+  ) as Record<TrackId, TrackSettings>;
+}
 
 export class AudioEngine {
   private context: AudioContext | null = null;
@@ -35,7 +41,7 @@ export class AudioEngine {
   private eventsByStep = new Map<number, TimelineEvent[]>();
   private status: 'playing' | 'paused' | 'stopped' = 'stopped';
   private loopEnabled = true;
-  private trackSettings = DEFAULT_TRACKS;
+  private trackSettings = cloneTrackSettings(DEFAULT_TRACKS);
   private transportAnchorContextTime = 0;
   private transportAnchorOffsetSeconds = 0;
   private nextStepIndex = 0;
@@ -64,7 +70,7 @@ export class AudioEngine {
   }
 
   setTrackSettings(trackSettings: Record<TrackId, TrackSettings>): void {
-    this.trackSettings = trackSettings;
+    this.trackSettings = cloneTrackSettings(trackSettings);
   }
 
   setLoop(loopEnabled: boolean): void {
@@ -82,7 +88,8 @@ export class AudioEngine {
       this.transportAnchorContextTime = this.context.currentTime;
       this.nextStepIndex = Math.ceil(stepFloat - 1e-9);
       this.nextStepTime =
-        this.context.currentTime + (this.nextStepIndex - stepFloat) * this.timeline.stepDurationSeconds;
+        this.context.currentTime +
+        (this.nextStepIndex - stepFloat) * this.timeline.stepDurationSeconds;
       return;
     }
 
@@ -90,11 +97,7 @@ export class AudioEngine {
   }
 
   async start(): Promise<void> {
-    if (!this.timeline) {
-      return;
-    }
-
-    if (this.status === 'playing') {
+    if (!this.timeline || this.status === 'playing') {
       return;
     }
 
@@ -285,6 +288,15 @@ export class AudioEngine {
       case 'woodblock':
         this.playWoodblock(event.layer, startTime, outputGain);
         return;
+      case 'bongo':
+        this.playBongo(event.layer, startTime, outputGain);
+        return;
+      case 'tom':
+        this.playTom(event.layer, startTime, outputGain);
+        return;
+      case 'clap':
+        this.playClap(startTime, outputGain);
+        return;
       case 'click':
       default:
         this.playClickTone(event.layer, startTime, outputGain);
@@ -445,6 +457,107 @@ export class AudioEngine {
     noiseSource.stop(startTime + 0.11);
     toneOscillator.start(startTime);
     toneOscillator.stop(startTime + 0.08);
+  }
+
+  private playBongo(layer: TrackId, startTime: number, outputGain: number): void {
+    if (!this.context) {
+      return;
+    }
+
+    const fundamental = this.context.createOscillator();
+    const overtone = this.context.createOscillator();
+    const filter = this.context.createBiquadFilter();
+    const gainNode = this.context.createGain();
+    const baseFrequency = 360 * TRACK_TUNING[layer];
+
+    fundamental.type = 'sine';
+    overtone.type = 'triangle';
+    fundamental.frequency.setValueAtTime(baseFrequency * 1.35, startTime);
+    fundamental.frequency.exponentialRampToValueAtTime(baseFrequency * 0.96, startTime + 0.07);
+    overtone.frequency.setValueAtTime(baseFrequency * 2.2, startTime);
+    overtone.frequency.exponentialRampToValueAtTime(baseFrequency * 1.42, startTime + 0.06);
+
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(baseFrequency * 1.85, startTime);
+    filter.Q.setValueAtTime(7.5, startTime);
+
+    gainNode.gain.setValueAtTime(0.0001, startTime);
+    gainNode.gain.exponentialRampToValueAtTime(Math.max(outputGain * 0.13, 0.0001), startTime + 0.0015);
+    gainNode.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.1);
+
+    fundamental.connect(filter);
+    overtone.connect(filter);
+    filter.connect(gainNode);
+    gainNode.connect(this.context.destination);
+    fundamental.start(startTime);
+    overtone.start(startTime);
+    fundamental.stop(startTime + 0.12);
+    overtone.stop(startTime + 0.1);
+  }
+
+  private playTom(layer: TrackId, startTime: number, outputGain: number): void {
+    if (!this.context) {
+      return;
+    }
+
+    const oscillator = this.context.createOscillator();
+    const filter = this.context.createBiquadFilter();
+    const gainNode = this.context.createGain();
+    const baseFrequency = 180 * TRACK_TUNING[layer];
+
+    oscillator.type = 'triangle';
+    oscillator.frequency.setValueAtTime(baseFrequency * 1.8, startTime);
+    oscillator.frequency.exponentialRampToValueAtTime(baseFrequency * 0.64, startTime + 0.14);
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(baseFrequency * 6, startTime);
+    filter.Q.setValueAtTime(2.2, startTime);
+
+    gainNode.gain.setValueAtTime(0.0001, startTime);
+    gainNode.gain.exponentialRampToValueAtTime(Math.max(outputGain * 0.18, 0.0001), startTime + 0.002);
+    gainNode.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.18);
+
+    oscillator.connect(filter);
+    filter.connect(gainNode);
+    gainNode.connect(this.context.destination);
+    oscillator.start(startTime);
+    oscillator.stop(startTime + 0.22);
+  }
+
+  private playClap(startTime: number, outputGain: number): void {
+    if (!this.context) {
+      return;
+    }
+
+    const noiseSource = this.context.createBufferSource();
+    const highpass = this.context.createBiquadFilter();
+    const bandpass = this.context.createBiquadFilter();
+    const gainNode = this.context.createGain();
+
+    noiseSource.buffer = this.getNoiseBuffer();
+
+    highpass.type = 'highpass';
+    highpass.frequency.setValueAtTime(1300, startTime);
+
+    bandpass.type = 'bandpass';
+    bandpass.frequency.setValueAtTime(2400, startTime);
+    bandpass.Q.setValueAtTime(0.9, startTime);
+
+    gainNode.gain.setValueAtTime(0.0001, startTime);
+    gainNode.gain.exponentialRampToValueAtTime(Math.max(outputGain * 0.13, 0.0001), startTime + 0.001);
+    gainNode.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.012);
+    gainNode.gain.setValueAtTime(Math.max(outputGain * 0.1, 0.0001), startTime + 0.016);
+    gainNode.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.028);
+    gainNode.gain.setValueAtTime(Math.max(outputGain * 0.075, 0.0001), startTime + 0.034);
+    gainNode.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.075);
+
+    noiseSource.connect(highpass);
+    highpass.connect(bandpass);
+    bandpass.connect(gainNode);
+    gainNode.connect(this.context.destination);
+
+    noiseSource.start(startTime);
+    noiseSource.stop(startTime + 0.09);
   }
 
   private getNoiseBuffer(): AudioBuffer {

@@ -270,6 +270,48 @@ input:focus {
   gap: 16px;
 }
 
+.layer-toolbar {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: center;
+}
+
+.layer-toolbar .field-note {
+  margin-top: 4px;
+}
+
+.layer-stack {
+  display: grid;
+  gap: 16px;
+}
+
+.layer-card {
+  display: grid;
+  gap: 14px;
+  padding: 16px 18px 18px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.74);
+  border: 1px solid rgba(19, 39, 56, 0.08);
+}
+
+.layer-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 12px;
+}
+
+.layer-card-header strong {
+  display: block;
+  font-size: 1.02rem;
+}
+
+.layer-card-grid {
+  display: grid;
+  gap: 14px;
+}
+
 .basic-note {
   padding: 16px 18px;
   border-radius: 18px;
@@ -505,6 +547,11 @@ code {
   .transport-controls {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .layer-toolbar {
+    flex-direction: column;
+    align-items: stretch;
   }
 
   .inline-field {
