@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { TRACK_LABELS } from '../lib/types';
 import type { LayerTimeline, TimelineModel } from '../lib/types';
 
 interface RhythmGridProps {
@@ -6,9 +7,17 @@ interface RhythmGridProps {
   playheadStepFloat: number;
 }
 
+interface GridMetrics {
+  labelWidth: number;
+  laneHeight: number;
+  stepWidth: number;
+  width: number;
+  height: number;
+  subdivisionOffset: number;
+}
+
 const COLORS = {
-  A: '#1f9c9c',
-  B: '#d36b3b',
+  layers: ['#1f9c9c', '#d36b3b', '#3e7cb1', '#c08a1f', '#c65353'],
   subdivision: '#6e7788',
   panel: '#f8fbfd',
   panelAlt: '#eff4f7',
@@ -17,32 +26,73 @@ const COLORS = {
   playhead: '#0e1116',
 };
 
+function getLayerColor(index: number): string {
+  return COLORS.layers[index % COLORS.layers.length];
+}
+
+function getGridMetrics(timeline: TimelineModel, containerWidth: number): GridMetrics {
+  const labelWidth = containerWidth > 0 && containerWidth < 720 ? 112 : 140;
+  const laneHeight = 112;
+  const naturalStepWidth =
+    timeline.totalSteps <= 24
+      ? 34
+      : timeline.totalSteps <= 48
+        ? 24
+        : timeline.totalSteps <= 96
+          ? 18
+          : 14;
+  const minimumStepWidth =
+    timeline.totalSteps <= 24
+      ? 28
+      : timeline.totalSteps <= 48
+        ? 18
+        : timeline.totalSteps <= 96
+          ? 12
+          : 9;
+  const availableTimelineWidth = Math.max(containerWidth - labelWidth - 28, 320);
+  const stepWidth =
+    containerWidth > 0
+      ? Math.max(minimumStepWidth, availableTimelineWidth / Math.max(timeline.totalSteps, 1))
+      : naturalStepWidth;
+  const width = labelWidth + timeline.totalSteps * stepWidth + 28;
+  const height = laneHeight * (timeline.layers.length + 1) + 76;
+  const subdivisionOffset = 44 + timeline.layers.length * laneHeight;
+
+  return {
+    labelWidth,
+    laneHeight,
+    stepWidth,
+    width,
+    height,
+    subdivisionOffset,
+  };
+}
+
 function renderLayer(
   layer: LayerTimeline,
   index: number,
   totalSteps: number,
-  stepWidth: number,
-  labelWidth: number,
-  laneHeight: number,
+  metrics: GridMetrics,
   color: string,
   complexMode: boolean,
 ) {
-  const y = 44 + index * laneHeight;
+  const y = 44 + index * metrics.laneHeight;
   const laneTop = y + 12;
-  const laneBodyHeight = laneHeight - 24;
+  const laneBodyHeight = metrics.laneHeight - 24;
   const markerY = laneTop + laneBodyHeight * 0.4;
+  const barStepSet = new Set(layer.barSteps);
 
   return (
     <g key={layer.id}>
       {Array.from({ length: layer.measureCount }, (_, measureIndex) => {
-        const x = labelWidth + measureIndex * layer.measureSteps * stepWidth;
+        const x = metrics.labelWidth + measureIndex * layer.measureSteps * metrics.stepWidth;
 
         return (
           <rect
             key={`${layer.id}-measure-${measureIndex}`}
             x={x}
             y={laneTop}
-            width={layer.measureSteps * stepWidth}
+            width={layer.measureSteps * metrics.stepWidth}
             height={laneBodyHeight}
             fill={color}
             fillOpacity={measureIndex % 2 === 0 ? 0.08 : 0.14}
@@ -52,14 +102,14 @@ function renderLayer(
       })}
 
       <text x={24} y={y + 28} className="svg-lane-title">
-        {layer.id === 'A' ? 'Layer A' : 'Layer B'}
+        {TRACK_LABELS[layer.id]}
       </text>
       <text x={24} y={y + 48} className="svg-lane-subtitle">
         {layer.measureCount} x {layer.timeSignatureLabel}
       </text>
 
       {layer.barSteps.map((stepIndex) => {
-        const x = labelWidth + stepIndex * stepWidth;
+        const x = metrics.labelWidth + stepIndex * metrics.stepWidth;
 
         return (
           <line
@@ -76,7 +126,7 @@ function renderLayer(
       })}
 
       {layer.beatSteps.map((stepIndex) => {
-        const x = labelWidth + stepIndex * stepWidth;
+        const x = metrics.labelWidth + stepIndex * metrics.stepWidth;
 
         return (
           <line
@@ -93,8 +143,8 @@ function renderLayer(
       })}
 
       {layer.activeSteps.map((stepIndex, activeIndex) => {
-        const x = labelWidth + stepIndex * stepWidth;
-        const isBarStart = layer.barSteps.includes(stepIndex);
+        const x = metrics.labelWidth + stepIndex * metrics.stepWidth;
+        const isBarStart = barStepSet.has(stepIndex);
 
         return complexMode ? (
           <circle
@@ -118,8 +168,8 @@ function renderLayer(
       })}
 
       <line
-        x1={labelWidth}
-        x2={labelWidth + totalSteps * stepWidth}
+        x1={metrics.labelWidth}
+        x2={metrics.labelWidth + totalSteps * metrics.stepWidth}
         y1={laneTop + laneBodyHeight}
         y2={laneTop + laneBodyHeight}
         stroke={color}
@@ -127,6 +177,150 @@ function renderLayer(
         strokeOpacity={0.28}
       />
     </g>
+  );
+}
+
+const GridSummary = memo(function GridSummary({
+  timeline,
+}: {
+  timeline: TimelineModel;
+}) {
+  return (
+    <div className="grid-summary">
+      <div>
+        <span className="meta-label">Shared cycle</span>
+        <strong>{timeline.cyclePulses} pulses</strong>
+      </div>
+      <div>
+        <span className="meta-label">Master grid</span>
+        <strong>
+          {timeline.totalSteps} steps @ 1/{timeline.masterDenominator}
+        </strong>
+      </div>
+      <div>
+        <span className="meta-label">Layer overlap</span>
+        <strong>{timeline.alignmentSteps.length} steps with 2+ onsets</strong>
+      </div>
+    </div>
+  );
+});
+
+const StaticGridContent = memo(function StaticGridContent({
+  timeline,
+  metrics,
+}: {
+  timeline: TimelineModel;
+  metrics: GridMetrics;
+}) {
+  return (
+    <>
+      <rect x={0} y={0} width={metrics.width} height={metrics.height} fill={COLORS.panel} rx={24} />
+
+      {Array.from({ length: timeline.totalSteps + 1 }, (_, stepIndex) => {
+        const x = metrics.labelWidth + stepIndex * metrics.stepWidth;
+        const isPulseBoundary = stepIndex % timeline.stepsPerPulse === 0;
+
+        return (
+          <line
+            key={`grid-line-${stepIndex}`}
+            x1={x}
+            x2={x}
+            y1={24}
+            y2={metrics.height - 20}
+            stroke={isPulseBoundary ? COLORS.pulse : COLORS.line}
+            strokeWidth={isPulseBoundary ? 1.8 : 1}
+            strokeOpacity={isPulseBoundary ? 0.7 : 0.62}
+          />
+        );
+      })}
+
+      <text x={24} y={32} className="svg-heading">
+        Shared cycle
+      </text>
+      <text x={metrics.labelWidth} y={32} className="svg-heading subtle">
+        {timeline.cyclePulses} pulses / {timeline.totalSteps} master steps
+      </text>
+
+      {timeline.layers.map((layer, index) =>
+        renderLayer(
+          layer,
+          index,
+          timeline.totalSteps,
+          metrics,
+          getLayerColor(index),
+          timeline.mode === 'complex',
+        ),
+      )}
+
+      <g>
+        <text x={24} y={metrics.subdivisionOffset + 28} className="svg-lane-title">
+          Subdivision
+        </text>
+        <text x={24} y={metrics.subdivisionOffset + 48} className="svg-lane-subtitle">
+          Master timeline resolution
+        </text>
+
+        <rect
+          x={metrics.labelWidth}
+          y={metrics.subdivisionOffset + 12}
+          width={timeline.totalSteps * metrics.stepWidth}
+          height={metrics.laneHeight - 24}
+          fill={COLORS.panelAlt}
+          rx={14}
+        />
+
+        {timeline.subdivisionSteps.map((stepIndex) => {
+          const x = metrics.labelWidth + stepIndex * metrics.stepWidth;
+          const isPulseBoundary = stepIndex % timeline.stepsPerPulse === 0;
+
+          return (
+            <circle
+              key={`sub-step-${stepIndex}`}
+              cx={x}
+              cy={metrics.subdivisionOffset + metrics.laneHeight / 2}
+              r={isPulseBoundary ? 5.5 : 3}
+              fill={COLORS.subdivision}
+              fillOpacity={isPulseBoundary ? 0.9 : 0.45}
+            />
+          );
+        })}
+      </g>
+    </>
+  );
+});
+
+function PlayheadOverlay({
+  totalSteps,
+  playheadStepFloat,
+  metrics,
+}: {
+  totalSteps: number;
+  playheadStepFloat: number;
+  metrics: GridMetrics;
+}) {
+  const currentStep = totalSteps > 0 ? Math.floor(playheadStepFloat) % totalSteps : 0;
+  const playheadX = metrics.labelWidth + playheadStepFloat * metrics.stepWidth;
+
+  return (
+    <>
+      <rect
+        x={metrics.labelWidth + currentStep * metrics.stepWidth}
+        y={28}
+        width={metrics.stepWidth}
+        height={metrics.height - 44}
+        fill={COLORS.playhead}
+        fillOpacity={0.045}
+      />
+      <line
+        x1={playheadX}
+        x2={playheadX}
+        y1={20}
+        y2={metrics.height - 16}
+        stroke={COLORS.playhead}
+        strokeWidth={3.2}
+        strokeLinecap="round"
+      />
+    </>
   );
 }
 
@@ -157,7 +351,12 @@ export function RhythmGrid({ timeline, playheadStepFloat }: RhythmGridProps) {
     };
   }, []);
 
-  if (!timeline) {
+  const metrics = useMemo(
+    () => (timeline ? getGridMetrics(timeline, containerWidth) : null),
+    [containerWidth, timeline],
+  );
+
+  if (!timeline || !metrics) {
     return (
       <div className="grid-empty">
         <p>Resolve the validation errors to render the shared cycle and enable playback.</p>
@@ -165,149 +364,24 @@ export function RhythmGrid({ timeline, playheadStepFloat }: RhythmGridProps) {
     );
   }
 
-  const labelWidth = containerWidth > 0 && containerWidth < 720 ? 112 : 140;
-  const laneHeight = 112;
-  const naturalStepWidth =
-    timeline.totalSteps <= 24 ? 34 : timeline.totalSteps <= 48 ? 24 : timeline.totalSteps <= 96 ? 18 : 14;
-  const minimumStepWidth =
-    timeline.totalSteps <= 24 ? 28 : timeline.totalSteps <= 48 ? 18 : timeline.totalSteps <= 96 ? 12 : 9;
-  const availableTimelineWidth = Math.max(containerWidth - labelWidth - 28, 320);
-  const stepWidth =
-    containerWidth > 0
-      ? Math.max(minimumStepWidth, availableTimelineWidth / Math.max(timeline.totalSteps, 1))
-      : naturalStepWidth;
-  const width = labelWidth + timeline.totalSteps * stepWidth + 28;
-  const height = laneHeight * 3 + 76;
-  const currentStep = Math.floor(playheadStepFloat) % timeline.totalSteps;
-  const playheadX = labelWidth + playheadStepFloat * stepWidth;
-
   return (
     <div className="grid-shell">
-      <div className="grid-summary">
-        <div>
-          <span className="meta-label">Shared cycle</span>
-          <strong>{timeline.cyclePulses} pulses</strong>
-        </div>
-        <div>
-          <span className="meta-label">Master grid</span>
-          <strong>
-            {timeline.totalSteps} steps @ 1/{timeline.masterDenominator}
-          </strong>
-        </div>
-        <div>
-          <span className="meta-label">Layer alignment</span>
-          <strong>{timeline.alignmentSteps.length} shared onsets</strong>
-        </div>
-      </div>
+      <GridSummary timeline={timeline} />
 
       <div className="grid-scroll" ref={scrollRef}>
         <svg
           className="rhythm-svg"
-          viewBox={`0 0 ${width} ${height}`}
-          width={width}
-          height={height}
+          viewBox={`0 0 ${metrics.width} ${metrics.height}`}
+          width={metrics.width}
+          height={metrics.height}
           role="img"
           aria-label="Shared cycle grid"
         >
-          <rect x={0} y={0} width={width} height={height} fill={COLORS.panel} rx={24} />
-
-          <rect
-            x={labelWidth + currentStep * stepWidth}
-            y={28}
-            width={stepWidth}
-            height={height - 44}
-            fill={COLORS.playhead}
-            fillOpacity={0.045}
-          />
-
-          {Array.from({ length: timeline.totalSteps + 1 }, (_, stepIndex) => {
-            const x = labelWidth + stepIndex * stepWidth;
-            const isPulseBoundary = stepIndex % timeline.stepsPerPulse === 0;
-
-            return (
-              <line
-                key={`grid-line-${stepIndex}`}
-                x1={x}
-                x2={x}
-                y1={24}
-                y2={height - 20}
-                stroke={isPulseBoundary ? COLORS.pulse : COLORS.line}
-                strokeWidth={isPulseBoundary ? 1.8 : 1}
-                strokeOpacity={isPulseBoundary ? 0.7 : 0.62}
-              />
-            );
-          })}
-
-          <text x={24} y={32} className="svg-heading">
-            Shared cycle
-          </text>
-          <text x={labelWidth} y={32} className="svg-heading subtle">
-            {timeline.cyclePulses} pulses / {timeline.totalSteps} master steps
-          </text>
-
-          {renderLayer(
-            timeline.layerA,
-            0,
-            timeline.totalSteps,
-            stepWidth,
-            labelWidth,
-            laneHeight,
-            COLORS.A,
-            timeline.mode === 'complex',
-          )}
-          {renderLayer(
-            timeline.layerB,
-            1,
-            timeline.totalSteps,
-            stepWidth,
-            labelWidth,
-            laneHeight,
-            COLORS.B,
-            timeline.mode === 'complex',
-          )}
-
-          <g>
-            <text x={24} y={44 + 2 * laneHeight + 28} className="svg-lane-title">
-              Subdivision
-            </text>
-            <text x={24} y={44 + 2 * laneHeight + 48} className="svg-lane-subtitle">
-              Master timeline resolution
-            </text>
-
-            <rect
-              x={labelWidth}
-              y={44 + 2 * laneHeight + 12}
-              width={timeline.totalSteps * stepWidth}
-              height={laneHeight - 24}
-              fill={COLORS.panelAlt}
-              rx={14}
-            />
-
-            {timeline.subdivisionSteps.map((stepIndex) => {
-              const x = labelWidth + stepIndex * stepWidth;
-              const isPulseBoundary = stepIndex % timeline.stepsPerPulse === 0;
-
-              return (
-                <circle
-                  key={`sub-step-${stepIndex}`}
-                  cx={x}
-                  cy={44 + 2 * laneHeight + laneHeight / 2}
-                  r={isPulseBoundary ? 5.5 : 3}
-                  fill={COLORS.subdivision}
-                  fillOpacity={isPulseBoundary ? 0.9 : 0.45}
-                />
-              );
-            })}
-          </g>
-
-          <line
-            x1={playheadX}
-            x2={playheadX}
-            y1={20}
-            y2={height - 16}
-            stroke={COLORS.playhead}
-            strokeWidth={3.2}
-            strokeLinecap="round"
+          <StaticGridContent timeline={timeline} metrics={metrics} />
+          <PlayheadOverlay
+            totalSteps={timeline.totalSteps}
+            playheadStepFloat={playheadStepFloat}
+            metrics={metrics}
           />
         </svg>
       </div>

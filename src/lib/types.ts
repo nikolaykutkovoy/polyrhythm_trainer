@@ -2,11 +2,32 @@ export type Mode = 'basic' | 'complex';
 
 export type SubdivisionKey = 'half' | 'quarter' | 'eighth' | 'sixteenth';
 
-export type TrackId = 'A' | 'B' | 'subdivision';
+export const LAYER_IDS = ['A', 'B', 'C', 'D', 'E'] as const;
+
+export const TRACK_IDS = [...LAYER_IDS, 'subdivision'] as const;
+
+export const MIN_LAYER_COUNT = 2;
+
+export const MAX_LAYER_COUNT = LAYER_IDS.length;
+
+export type LayerId = (typeof LAYER_IDS)[number];
+
+export type TrackId = (typeof TRACK_IDS)[number];
 
 export type EventType = 'beat' | 'pattern' | 'subdivision';
 
-export type SoundId = 'click' | 'woodblock' | 'cowbell' | 'kick' | 'snare';
+export const SOUND_IDS = [
+  'click',
+  'woodblock',
+  'cowbell',
+  'kick',
+  'snare',
+  'bongo',
+  'tom',
+  'clap',
+] as const;
+
+export type SoundId = (typeof SOUND_IDS)[number];
 
 export interface Rational {
   numerator: number;
@@ -44,7 +65,7 @@ export interface TimelineEvent {
 }
 
 export interface LayerTimeline {
-  id: 'A' | 'B';
+  id: LayerId;
   base: number;
   measureCount: number;
   measureSteps: number;
@@ -66,11 +87,15 @@ export interface TimelineModel {
   totalSteps: number;
   totalDurationSeconds: number;
   stepDurationSeconds: number;
-  layerA: LayerTimeline;
-  layerB: LayerTimeline;
+  layers: LayerTimeline[];
   subdivisionSteps: number[];
   alignmentSteps: number[];
   audioEvents: TimelineEvent[];
+}
+
+export interface LayerSettings {
+  base: number;
+  pattern: string;
 }
 
 export interface TrackSettings {
@@ -79,22 +104,53 @@ export interface TrackSettings {
   sound: SoundId;
 }
 
+export const TRACK_LABELS: Record<TrackId, string> = {
+  A: 'Layer A',
+  B: 'Layer B',
+  C: 'Layer C',
+  D: 'Layer D',
+  E: 'Layer E',
+  subdivision: 'Subdivision',
+};
+
+export const SOUND_LABELS: Record<SoundId, string> = {
+  click: 'Click',
+  woodblock: 'Woodblock',
+  cowbell: 'Cowbell',
+  kick: 'Kick',
+  snare: 'Snare',
+  bongo: 'Bongo',
+  tom: 'Tom',
+  clap: 'Clap',
+};
+
+export const DEFAULT_TRACKS: Record<TrackId, TrackSettings> = {
+  A: { muted: false, volume: 0.94, sound: 'cowbell' },
+  B: { muted: false, volume: 0.9, sound: 'woodblock' },
+  C: { muted: false, volume: 0.88, sound: 'bongo' },
+  D: { muted: false, volume: 0.84, sound: 'tom' },
+  E: { muted: false, volume: 0.8, sound: 'clap' },
+  subdivision: { muted: false, volume: 0.45, sound: 'click' },
+};
+
 export interface AppSettings {
   mode: Mode;
   subdivision: SubdivisionKey;
   bpm: number;
-  baseA: number;
-  baseB: number;
-  patternA: string;
-  patternB: string;
+  layers: LayerSettings[];
   loop: boolean;
   tracks: Record<TrackId, TrackSettings>;
 }
 
 export interface Preset {
   label: string;
-  baseA: number;
-  baseB: number;
+  bases: number[];
+}
+
+export interface TimelineBuildLayerInput {
+  id: LayerId;
+  base: number;
+  pattern?: ParsedPattern;
 }
 
 export interface TimelineBuildInput {
@@ -102,10 +158,7 @@ export interface TimelineBuildInput {
   subdivision: SubdivisionKey;
   subdivisionDenominator: number;
   bpm: number;
-  baseA: number;
-  baseB: number;
-  patternA?: ParsedPattern;
-  patternB?: ParsedPattern;
+  layers: TimelineBuildLayerInput[];
 }
 
 export interface PlayheadSnapshot {

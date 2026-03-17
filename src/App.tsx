@@ -10,17 +10,29 @@ import {
   validatePatternForMeasure,
 } from './lib/patternParser';
 import { buildTimeline } from './lib/timelineBuilder';
+import {
+  DEFAULT_TRACKS,
+  LAYER_IDS,
+  MAX_LAYER_COUNT,
+  MIN_LAYER_COUNT,
+  SOUND_IDS,
+  TRACK_IDS,
+} from './lib/types';
 import type {
   AppSettings,
+  LayerSettings,
   ParsedPattern,
   PlayheadSnapshot,
   Preset,
   SoundId,
   SubdivisionKey,
   TrackId,
+  TrackSettings,
 } from './lib/types';
 
 const STORAGE_KEY = 'polyrhythm-trainer-settings-v1';
+
+const DEFAULT_LAYER_BASES = [3, 4] as const;
 
 const SUBDIVISION_OPTIONS = [
   { key: 'half', label: 'Half note', shortLabel: '1/2', denominator: 2 },
@@ -30,37 +42,30 @@ const SUBDIVISION_OPTIONS = [
 ] as const;
 
 const PRESETS: Preset[] = [
-  { label: '3 vs 4', baseA: 3, baseB: 4 },
-  { label: '5 vs 4', baseA: 5, baseB: 4 },
-  { label: '7 vs 3', baseA: 7, baseB: 3 },
-  { label: '4 vs 6', baseA: 4, baseB: 6 },
+  { label: '3 vs 4', bases: [3, 4] },
+  { label: '5 vs 4', bases: [5, 4] },
+  { label: '7 vs 3', bases: [7, 3] },
+  { label: '4 vs 6', bases: [4, 6] },
 ];
 
-const DEFAULT_TRACKS = {
-  A: { muted: false, volume: 0.94, sound: 'cowbell' },
-  B: { muted: false, volume: 0.9, sound: 'woodblock' },
-  subdivision: { muted: false, volume: 0.45, sound: 'click' },
-} as const;
-
-const DEFAULT_SETTINGS: AppSettings = {
-  mode: 'basic',
-  subdivision: 'quarter',
-  bpm: 80,
-  baseA: 3,
-  baseB: 4,
-  patternA: createUniformPattern(3, 4),
-  patternB: createUniformPattern(4, 4),
-  loop: true,
-  tracks: {
-    A: { ...DEFAULT_TRACKS.A },
-    B: { ...DEFAULT_TRACKS.B },
-    subdivision: { ...DEFAULT_TRACKS.subdivision },
-  },
+type StoredSettings = Partial<AppSettings> & {
+  baseA?: unknown;
+  baseB?: unknown;
+  patternA?: unknown;
+  patternB?: unknown;
+  layers?: Array<Partial<LayerSettings>>;
+  tracks?: Partial<Record<TrackId, Partial<TrackSettings>>>;
 };
 
-type ValidationErrors = Partial<
-  Record<'bpm' | 'baseA' | 'baseB' | 'patternA' | 'patternB', string>
->;
+interface LayerFieldErrors {
+  base?: string;
+  pattern?: string;
+}
+
+interface ValidationErrors {
+  bpm?: string;
+  layers: LayerFieldErrors[];
+}
 
 function getSubdivisionDefinition(subdivision: SubdivisionKey) {
   return SUBDIVISION_OPTIONS.find((option) => option.key === subdivision) ?? SUBDIVISION_OPTIONS[1];
@@ -89,53 +94,157 @@ function syncDefaultPattern(
   return currentPattern;
 }
 
+function cloneTrackSettings(source: Record<TrackId, TrackSettings>): Record<TrackId, TrackSettings> {
+  return Object.fromEntries(
+    TRACK_IDS.map((trackId) => [trackId, { ...source[trackId] }]),
+  ) as Record<TrackId, TrackSettings>;
+}
+
+function isSoundId(value: unknown): value is SoundId {
+  return typeof value === 'string' && SOUND_IDS.includes(value as SoundId);
+}
+
+function getDefaultBaseForIndex(index: number): number {
+  const explicitDefault = DEFAULT_LAYER_BASES[index];
+
+  if (explicitDefault) {
+    return explicitDefault;
+  }
+
+  return DEFAULT_LAYER_BASES[DEFAULT_LAYER_BASES.length - 1] + (index - DEFAULT_LAYER_BASES.length + 1);
+}
+
+function createLayerSettings(base: number, subdivisionDenominator: number): LayerSettings {
+  return {
+    base,
+    pattern: createUniformPattern(base, subdivisionDenominator),
+  };
+}
+
+function buildLayersFromBases(
+  bases: readonly number[],
+  subdivisionDenominator: number,
+): LayerSettings[] {
+  return bases.slice(0, MAX_LAYER_COUNT).map((base) => createLayerSettings(base, subdivisionDenominator));
+}
+
+function createDefaultSettings(): AppSettings {
+  return {
+    mode: 'basic',
+    subdivision: 'quarter',
+    bpm: 80,
+    layers: buildLayersFromBases(DEFAULT_LAYER_BASES, 4),
+    loop: true,
+    tracks: cloneTrackSettings(DEFAULT_TRACKS),
+  };
+}
+
+function sanitizeTrackSettings(
+  rawTracks: StoredSettings['tracks'],
+): Record<TrackId, TrackSettings> {
+  return Object.fromEntries(
+    TRACK_IDS.map((trackId) => {
+      const defaults = DEFAULT_TRACKS[trackId];
+      const rawTrack = rawTracks?.[trackId];
+
+      return [
+        trackId,
+        {
+          muted: typeof rawTrack?.muted === 'boolean' ? rawTrack.muted : defaults.muted,
+          volume: Number.isFinite(rawTrack?.volume)
+            ? clamp(Number(rawTrack?.volume), 0, 1)
+            : defaults.volume,
+          sound: isSoundId(rawTrack?.sound) ? rawTrack.sound : defaults.sound,
+        },
+      ];
+    }),
+  ) as Record<TrackId, TrackSettings>;
+}
+
+function sanitizeStoredLayers(
+  parsed: StoredSettings,
+  subdivisionDenominator: number,
+): LayerSettings[] {
+  const rawLayers = Array.isArray(parsed.layers)
+    ? parsed.layers
+    : [
+        { base: parsed.baseA, pattern: parsed.patternA },
+        { base: parsed.baseB, pattern: parsed.patternB },
+      ];
+
+  const normalizedLayers = rawLayers
+    .filter((layer) => Boolean(layer) && typeof layer === 'object')
+    .slice(0, MAX_LAYER_COUNT)
+    .map((layer, index) => {
+      const typedLayer = layer as { base?: unknown; pattern?: unknown };
+      const defaultBase = getDefaultBaseForIndex(index);
+      const candidateBase = Number.isFinite(typedLayer.base) ? Number(typedLayer.base) : defaultBase;
+      const base = isPositiveInteger(candidateBase) && candidateBase >= 2 ? candidateBase : defaultBase;
+
+      return {
+        base,
+        pattern:
+          typeof typedLayer.pattern === 'string'
+            ? typedLayer.pattern
+            : createUniformPattern(base, subdivisionDenominator),
+      };
+    });
+
+  while (normalizedLayers.length < MIN_LAYER_COUNT) {
+    normalizedLayers.push(
+      createLayerSettings(getDefaultBaseForIndex(normalizedLayers.length), subdivisionDenominator),
+    );
+  }
+
+  return normalizedLayers;
+}
+
 function sanitizeStoredSettings(rawValue: string | null): AppSettings {
+  const defaultSettings = createDefaultSettings();
+
   if (!rawValue) {
-    return DEFAULT_SETTINGS;
+    return defaultSettings;
   }
 
   try {
-    const parsed = JSON.parse(rawValue) as Partial<AppSettings>;
+    const parsed = JSON.parse(rawValue) as StoredSettings;
     const subdivision =
       SUBDIVISION_OPTIONS.find((option) => option.key === parsed.subdivision)?.key ??
-      DEFAULT_SETTINGS.subdivision;
+      defaultSettings.subdivision;
     const subdivisionDenominator = getSubdivisionDefinition(subdivision).denominator;
-    const baseA = Number.isFinite(parsed.baseA) ? Number(parsed.baseA) : DEFAULT_SETTINGS.baseA;
-    const baseB = Number.isFinite(parsed.baseB) ? Number(parsed.baseB) : DEFAULT_SETTINGS.baseB;
 
     return {
       mode: parsed.mode === 'complex' ? 'complex' : 'basic',
       subdivision,
-      bpm: Number.isFinite(parsed.bpm) ? Number(parsed.bpm) : DEFAULT_SETTINGS.bpm,
-      baseA,
-      baseB,
-      patternA:
-        typeof parsed.patternA === 'string'
-          ? parsed.patternA
-          : createUniformPattern(baseA, subdivisionDenominator),
-      patternB:
-        typeof parsed.patternB === 'string'
-          ? parsed.patternB
-          : createUniformPattern(baseB, subdivisionDenominator),
-      loop: typeof parsed.loop === 'boolean' ? parsed.loop : DEFAULT_SETTINGS.loop,
-      tracks: {
-        A: {
-          ...DEFAULT_TRACKS.A,
-          ...(parsed.tracks?.A ?? {}),
-        },
-        B: {
-          ...DEFAULT_TRACKS.B,
-          ...(parsed.tracks?.B ?? {}),
-        },
-        subdivision: {
-          ...DEFAULT_TRACKS.subdivision,
-          ...(parsed.tracks?.subdivision ?? {}),
-        },
-      },
+      bpm: Number.isFinite(parsed.bpm) ? Number(parsed.bpm) : defaultSettings.bpm,
+      layers: sanitizeStoredLayers(parsed, subdivisionDenominator),
+      loop: typeof parsed.loop === 'boolean' ? parsed.loop : defaultSettings.loop,
+      tracks: sanitizeTrackSettings(parsed.tracks),
     };
   } catch {
-    return DEFAULT_SETTINGS;
+    return defaultSettings;
   }
+}
+
+function shiftTrackSettingsForLayerRemoval(
+  tracks: Record<TrackId, TrackSettings>,
+  removedLayerIndex: number,
+  nextLayerCount: number,
+): Record<TrackId, TrackSettings> {
+  const nextTracks = cloneTrackSettings(tracks);
+
+  for (let layerIndex = removedLayerIndex; layerIndex < LAYER_IDS.length; layerIndex += 1) {
+    const currentId = LAYER_IDS[layerIndex];
+    const nextId = LAYER_IDS[layerIndex + 1];
+
+    nextTracks[currentId] =
+      layerIndex < nextLayerCount && nextId
+        ? { ...tracks[nextId] }
+        : { ...DEFAULT_TRACKS[currentId] };
+  }
+
+  nextTracks.subdivision = { ...tracks.subdivision };
+  return nextTracks;
 }
 
 export default function App() {
@@ -162,67 +271,57 @@ export default function App() {
 
   const subdivisionDefinition = getSubdivisionDefinition(settings.subdivision);
   const subdivisionDenominator = subdivisionDefinition.denominator;
-  const defaultPatternA = useMemo(
-    () => createUniformPattern(settings.baseA, subdivisionDenominator),
-    [settings.baseA, subdivisionDenominator],
+  const activeLayerIds = useMemo(
+    () => settings.layers.map((_, index) => LAYER_IDS[index]),
+    [settings.layers.length],
   );
-  const defaultPatternB = useMemo(
-    () => createUniformPattern(settings.baseB, subdivisionDenominator),
-    [settings.baseB, subdivisionDenominator],
+  const defaultPatterns = useMemo(
+    () => settings.layers.map((layer) => createUniformPattern(layer.base, subdivisionDenominator)),
+    [settings.layers, subdivisionDenominator],
   );
 
   const validation = useMemo(() => {
-    const errors: ValidationErrors = {};
-    let parsedPatternA: ParsedPattern | undefined;
-    let parsedPatternB: ParsedPattern | undefined;
+    const errors: ValidationErrors = {
+      layers: settings.layers.map(() => ({})),
+    };
+    const parsedPatterns: Array<ParsedPattern | undefined> = settings.layers.map(() => undefined);
 
     if (!Number.isFinite(settings.bpm) || settings.bpm < 20 || settings.bpm > 320) {
       errors.bpm = 'Enter a BPM between 20 and 320.';
     }
 
-    if (!isPositiveInteger(settings.baseA) || settings.baseA < 2) {
-      errors.baseA = 'Layer A must be an integer of 2 or more.';
-    }
+    settings.layers.forEach((layer, index) => {
+      if (!isPositiveInteger(layer.base) || layer.base < 2) {
+        errors.layers[index].base = 'Beats per measure must be an integer of 2 or more.';
+        return;
+      }
 
-    if (!isPositiveInteger(settings.baseB) || settings.baseB < 2) {
-      errors.baseB = 'Layer B must be an integer of 2 or more.';
-    }
+      if (settings.mode !== 'complex') {
+        return;
+      }
 
-    if (settings.mode === 'complex' && !errors.baseA) {
       const result = validatePatternForMeasure(
-        settings.patternA,
-        settings.baseA,
+        layer.pattern,
+        layer.base,
         subdivisionDenominator,
       );
 
       if (!result.ok) {
-        errors.patternA = result.error;
-      } else {
-        parsedPatternA = result.parsed;
+        errors.layers[index].pattern = result.error;
+        return;
       }
-    }
 
-    if (settings.mode === 'complex' && !errors.baseB) {
-      const result = validatePatternForMeasure(
-        settings.patternB,
-        settings.baseB,
-        subdivisionDenominator,
-      );
-
-      if (!result.ok) {
-        errors.patternB = result.error;
-      } else {
-        parsedPatternB = result.parsed;
-      }
-    }
+      parsedPatterns[index] = result.parsed;
+    });
 
     return {
       errors,
-      parsedPatternA,
-      parsedPatternB,
-      hasErrors: Object.keys(errors).length > 0,
+      parsedPatterns,
+      hasErrors:
+        Boolean(errors.bpm) ||
+        errors.layers.some((layerErrors) => Boolean(layerErrors.base || layerErrors.pattern)),
     };
-  }, [settings, subdivisionDenominator]);
+  }, [settings.bpm, settings.layers, settings.mode, subdivisionDenominator]);
 
   const timeline = useMemo(() => {
     if (validation.hasErrors) {
@@ -234,12 +333,21 @@ export default function App() {
       subdivision: settings.subdivision,
       subdivisionDenominator,
       bpm: settings.bpm,
-      baseA: settings.baseA,
-      baseB: settings.baseB,
-      patternA: validation.parsedPatternA,
-      patternB: validation.parsedPatternB,
+      layers: settings.layers.map((layer, index) => ({
+        id: activeLayerIds[index],
+        base: layer.base,
+        pattern: validation.parsedPatterns[index],
+      })),
     });
-  }, [settings, subdivisionDenominator, validation]);
+  }, [
+    activeLayerIds,
+    settings.bpm,
+    settings.layers,
+    settings.mode,
+    settings.subdivision,
+    subdivisionDenominator,
+    validation,
+  ]);
 
   const timelineKey = useMemo(() => {
     if (!timeline) {
@@ -250,13 +358,12 @@ export default function App() {
       timeline.mode,
       timeline.subdivision,
       timeline.bpm,
-      timeline.layerA.base,
-      timeline.layerB.base,
       timeline.totalSteps,
-      settings.patternA,
-      settings.patternB,
+      ...settings.layers.map(
+        (layer, index) => `${activeLayerIds[index]}:${layer.base}:${layer.pattern}`,
+      ),
     ].join('|');
-  }, [settings.patternA, settings.patternB, timeline]);
+  }, [activeLayerIds, settings.layers, timeline]);
 
   useEffect(() => {
     const engine = new AudioEngine({
@@ -395,14 +502,16 @@ export default function App() {
     setSettings((current) => ({
       ...current,
       mode,
-      patternA:
-        mode === 'complex' && !current.patternA.trim()
-          ? createUniformPattern(current.baseA, getSubdivisionDefinition(current.subdivision).denominator)
-          : current.patternA,
-      patternB:
-        mode === 'complex' && !current.patternB.trim()
-          ? createUniformPattern(current.baseB, getSubdivisionDefinition(current.subdivision).denominator)
-          : current.patternB,
+      layers: current.layers.map((layer) => ({
+        ...layer,
+        pattern:
+          mode === 'complex' && !layer.pattern.trim()
+            ? createUniformPattern(
+                layer.base,
+                getSubdivisionDefinition(current.subdivision).denominator,
+              )
+            : layer.pattern,
+      })),
     }));
   }, []);
 
@@ -414,26 +523,19 @@ export default function App() {
       return {
         ...current,
         subdivision,
-        patternA:
-          current.mode === 'complex'
-            ? syncDefaultPattern(
-                current.patternA,
-                current.baseA,
-                oldSubdivisionDenominator,
-                current.baseA,
-                newSubdivisionDenominator,
-              )
-            : current.patternA,
-        patternB:
-          current.mode === 'complex'
-            ? syncDefaultPattern(
-                current.patternB,
-                current.baseB,
-                oldSubdivisionDenominator,
-                current.baseB,
-                newSubdivisionDenominator,
-              )
-            : current.patternB,
+        layers: current.layers.map((layer) => ({
+          ...layer,
+          pattern:
+            current.mode === 'complex'
+              ? syncDefaultPattern(
+                  layer.pattern,
+                  layer.base,
+                  oldSubdivisionDenominator,
+                  layer.base,
+                  newSubdivisionDenominator,
+                )
+              : layer.pattern,
+        })),
       };
     });
   }, []);
@@ -445,48 +547,87 @@ export default function App() {
     }));
   }, []);
 
-  const handleBaseChange = useCallback((layer: 'A' | 'B', value: number) => {
+  const handleAddLayer = useCallback(() => {
     setSettings((current) => {
-      const denominator = getSubdivisionDefinition(current.subdivision).denominator;
-
-      if (layer === 'A') {
-        return {
-          ...current,
-          baseA: value,
-          patternA:
-            current.mode === 'complex'
-              ? syncDefaultPattern(
-                  current.patternA,
-                  current.baseA,
-                  denominator,
-                  Math.max(value, 1),
-                  denominator,
-                )
-              : current.patternA,
-        };
+      if (current.layers.length >= MAX_LAYER_COUNT) {
+        return current;
       }
+
+      const denominator = getSubdivisionDefinition(current.subdivision).denominator;
+      const nextTrackId = LAYER_IDS[current.layers.length];
+
+      if (!nextTrackId) {
+        return current;
+      }
+
+      const nextBase = Math.max(
+        2,
+        (current.layers[current.layers.length - 1]?.base ?? getDefaultBaseForIndex(current.layers.length)) + 1,
+      );
 
       return {
         ...current,
-        baseB: value,
-        patternB:
-          current.mode === 'complex'
-            ? syncDefaultPattern(
-                current.patternB,
-                current.baseB,
-                denominator,
-                Math.max(value, 1),
-                denominator,
-              )
-            : current.patternB,
+        layers: [...current.layers, createLayerSettings(nextBase, denominator)],
+        tracks: {
+          ...current.tracks,
+          [nextTrackId]: { ...DEFAULT_TRACKS[nextTrackId] },
+        },
       };
     });
   }, []);
 
-  const handlePatternChange = useCallback((layer: 'A' | 'B', value: string) => {
+  const handleRemoveLayer = useCallback((index: number) => {
+    setSettings((current) => {
+      if (current.layers.length <= MIN_LAYER_COUNT || index < MIN_LAYER_COUNT) {
+        return current;
+      }
+
+      const nextLayers = current.layers.filter((_, layerIndex) => layerIndex !== index);
+
+      return {
+        ...current,
+        layers: nextLayers,
+        tracks: shiftTrackSettingsForLayerRemoval(current.tracks, index, nextLayers.length),
+      };
+    });
+  }, []);
+
+  const handleBaseChange = useCallback((index: number, value: number) => {
+    setSettings((current) => {
+      const denominator = getSubdivisionDefinition(current.subdivision).denominator;
+
+      return {
+        ...current,
+        layers: current.layers.map((layer, layerIndex) => {
+          if (layerIndex !== index) {
+            return layer;
+          }
+
+          return {
+            ...layer,
+            base: value,
+            pattern:
+              current.mode === 'complex'
+                ? syncDefaultPattern(
+                    layer.pattern,
+                    layer.base,
+                    denominator,
+                    Math.max(value, 1),
+                    denominator,
+                  )
+                : layer.pattern,
+          };
+        }),
+      };
+    });
+  }, []);
+
+  const handlePatternChange = useCallback((index: number, value: string) => {
     setSettings((current) => ({
       ...current,
-      ...(layer === 'A' ? { patternA: value } : { patternB: value }),
+      layers: current.layers.map((layer, layerIndex) =>
+        layerIndex === index ? { ...layer, pattern: value } : layer,
+      ),
     }));
   }, []);
 
@@ -496,10 +637,7 @@ export default function App() {
 
       return {
         ...current,
-        baseA: preset.baseA,
-        baseB: preset.baseB,
-        patternA: createUniformPattern(preset.baseA, denominator),
-        patternB: createUniformPattern(preset.baseB, denominator),
+        layers: buildLayersFromBases(preset.bases, denominator),
       };
     });
   }, []);
@@ -621,17 +759,45 @@ export default function App() {
     };
   }, [handlePause, handleReset, handleStart, handleStop, transportStatus]);
 
+  const layerForms = useMemo(
+    () =>
+      settings.layers.map((layer, index) => ({
+        id: activeLayerIds[index],
+        base: layer.base,
+        pattern: layer.pattern,
+        measureLabel: `${layer.base}/${subdivisionDenominator}`,
+        defaultPattern: defaultPatterns[index],
+        baseError: validation.errors.layers[index]?.base,
+        patternError: validation.errors.layers[index]?.pattern,
+        removable: index >= MIN_LAYER_COUNT,
+      })),
+    [activeLayerIds, defaultPatterns, settings.layers, subdivisionDenominator, validation.errors.layers],
+  );
+
+  const activeTrackOrder = useMemo(
+    () => [...activeLayerIds, 'subdivision'] as TrackId[],
+    [activeLayerIds],
+  );
   const cycleSummary = timeline
     ? `${timeline.cyclePulses} ${subdivisionDefinition.label.toLowerCase()} pulses`
-    : `${settings.baseA} vs ${settings.baseB}`;
+    : settings.layers.map((layer, index) => `${activeLayerIds[index]}:${layer.base}`).join(' • ');
+  const pulseNumber = timeline
+    ? Math.min(
+        Math.floor(playheadSnapshot.stepFloat / timeline.stepsPerPulse),
+        Math.max(timeline.cyclePulses - 1, 0),
+      ) + 1
+    : 0;
   const playheadLabel = timeline
-    ? `Step ${playheadSnapshot.stepIndex + 1} / ${timeline.totalSteps}  Pulse ${Math.floor(
-        playheadSnapshot.stepFloat / timeline.stepsPerPulse,
-      ) + 1} / ${timeline.cyclePulses}`
+    ? `Step ${playheadSnapshot.stepIndex + 1} / ${timeline.totalSteps}  Pulse ${pulseNumber} / ${timeline.cyclePulses}`
     : 'Not available';
-  const validationMessages = Object.values(validation.errors).filter(
-    (message): message is string => Boolean(message),
-  );
+  const validationMessages = [
+    ...(validation.errors.bpm ? [validation.errors.bpm] : []),
+    ...validation.errors.layers.flatMap((layerErrors, index) =>
+      [layerErrors.base, layerErrors.pattern]
+        .filter((message): message is string => Boolean(message))
+        .map((message) => `Layer ${activeLayerIds[index]}: ${message}`),
+    ),
+  ];
 
   return (
     <div className="app-shell">
@@ -640,8 +806,8 @@ export default function App() {
           <p className="eyebrow">Chrome-friendly Web Audio practice app</p>
           <h1>Polyrhythm Trainer</h1>
           <p>
-            Two repeating meters, one normalized master timeline. Build shared cycles, validate
-            additive patterns, and practice against a stable click scheduler.
+            Up to five repeating meters, one normalized master timeline. Build shared cycles,
+            validate additive patterns, and separate every layer with its own metronome voice.
           </p>
         </div>
 
@@ -651,20 +817,16 @@ export default function App() {
             <strong>{cycleSummary}</strong>
           </div>
           <div className="metric-card">
-            <span className="meta-label">Layer A</span>
-            <strong>
-              {timeline ? `${timeline.layerA.measureCount} x ${timeline.layerA.timeSignatureLabel}` : '--'}
-            </strong>
+            <span className="meta-label">Layers</span>
+            <strong>{settings.layers.length} active</strong>
           </div>
           <div className="metric-card">
-            <span className="meta-label">Layer B</span>
-            <strong>
-              {timeline ? `${timeline.layerB.measureCount} x ${timeline.layerB.timeSignatureLabel}` : '--'}
-            </strong>
+            <span className="meta-label">Mode</span>
+            <strong>{settings.mode === 'complex' ? 'Pattern onsets' : 'Measure downbeats'}</strong>
           </div>
           <div className="metric-card">
             <span className="meta-label">Resolution</span>
-            <strong>{timeline ? `1/${timeline.masterDenominator}` : '--'}</strong>
+            <strong>{timeline ? `1/${timeline.masterDenominator}` : `1/${subdivisionDenominator}`}</strong>
           </div>
         </div>
       </header>
@@ -674,15 +836,15 @@ export default function App() {
           <ControlPanel
             settings={settings}
             presets={PRESETS}
-            subdivisionOptions={[...SUBDIVISION_OPTIONS]}
-            errors={validation.errors}
-            measureLabelA={`${settings.baseA}/${subdivisionDenominator}`}
-            measureLabelB={`${settings.baseB}/${subdivisionDenominator}`}
-            defaultPatternA={defaultPatternA}
-            defaultPatternB={defaultPatternB}
+            subdivisionOptions={SUBDIVISION_OPTIONS}
+            bpmError={validation.errors.bpm}
+            layerForms={layerForms}
+            canAddLayer={settings.layers.length < MAX_LAYER_COUNT}
             onModeChange={handleModeChange}
             onSubdivisionChange={handleSubdivisionChange}
             onBpmChange={handleBpmChange}
+            onAddLayer={handleAddLayer}
+            onRemoveLayer={handleRemoveLayer}
             onBaseChange={handleBaseChange}
             onPatternChange={handlePatternChange}
             onPresetSelect={handlePresetSelect}
@@ -696,8 +858,13 @@ export default function App() {
             status={transportStatus}
             loopEnabled={settings.loop}
             tracks={settings.tracks}
+            trackOrder={activeTrackOrder}
             playheadLabel={playheadLabel}
-            cycleLabel={timeline ? `${timeline.totalDurationSeconds.toFixed(2)} s` : '--'}
+            cycleLabel={
+              timeline
+                ? `${timeline.totalDurationSeconds.toFixed(2)} s across ${timeline.layers.length} layers`
+                : '--'
+            }
             onStart={() => {
               void handleStart();
             }}

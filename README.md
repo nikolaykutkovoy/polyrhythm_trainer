@@ -9,7 +9,7 @@
 3. Go to the project folder:
 
    ```powershell
-   cd <project-folder>
+   cd "C:\path\to\polyrhythm_trainer"
    ```
 
 4. Install dependencies:
@@ -28,6 +28,7 @@
 
 Notes:
 
+- Replace `C:\path\to\polyrhythm_trainer` with the folder where you cloned or unpacked the project.
 - If `npm` is blocked by PowerShell execution policy, use `npm.cmd` as shown above.
 - If Node is already on `PATH`, these also work:
 
@@ -60,7 +61,11 @@ Notes:
 
 6. Open the local URL shown in the terminal, usually `http://localhost:5173`.
 
-### Optional Production Build
+Note:
+
+- Replace `/path/to/polyrhythm_trainer` with the folder where you cloned or unpacked the project.
+
+### Production Build
 
 To create a production build:
 
@@ -78,11 +83,12 @@ npm run preview
 
 ### What the App Does
 
-Polyrhythm Trainer is a two-layer rhythm practice tool.
+Polyrhythm Trainer is a multi-layer rhythm practice tool.
 
-- Layer A and Layer B each represent an independent repeating cycle.
-- A shared subdivision track provides the constant pulse.
-- The visualization shows where the two layers align over one shared cycle.
+- You can build from 2 up to 5 simultaneous rhythm layers.
+- Every layer shares the same subdivision pulse.
+- Each layer has its own metronome sound, volume, and mute state.
+- The visualization shows how all layers line up over one common cycle.
 - Playback uses Web Audio scheduling for stable timing.
 
 ### Main Controls
@@ -90,40 +96,71 @@ Polyrhythm Trainer is a two-layer rhythm practice tool.
 - `Mode`: choose `basic` or `complex`
 - `Shared subdivision`: half note, quarter note, 8th note, or 16th note
 - `Tempo`: BPM for the shared pulse
-- `Layer A beats / measure`
-- `Layer B beats / measure`
-- `Pattern A` and `Pattern B` in complex mode
+- `Add layer`: extend the setup up to 5 layers
+- `Remove`: remove extra layers and return toward the 2-layer core setup
+- `Beats / measure` for each layer
+- `Pattern` for each layer in complex mode
 - Transport controls: `Start`, `Pause`, `Stop`, `Reset`, `Loop`
 - Per-track controls: mute, volume, and sound selection
 
-### Shared Cycle Logic
+### Layer Model
 
-The app builds one common cycle from the two layer values.
+The app now supports:
 
-Example: `3` vs `4` with quarter-note subdivision
+- Layer A
+- Layer B
+- optional Layer C
+- optional Layer D
+- optional Layer E
 
-- Layer A = repeating `3/4`
-- Layer B = repeating `4/4`
-- Shared cycle = 12 quarter-note pulses
-- Layer A appears as 4 measures of `3/4`
-- Layer B appears as 3 measures of `4/4`
+Each layer has its own measure length. The app computes one shared cycle from all active layer values.
+
+Example with quarter-note subdivision:
+
+- Layer A = `3/4`
+- Layer B = `4/4`
+- Layer C = `5/4`
+- Shared cycle = `60` quarter-note pulses
+
+That shared cycle is the least common multiple of all layer beat counts.
+
+### Presets
+
+The preset buttons still load quick two-layer starting points such as:
+
+- `3 vs 4`
+- `5 vs 4`
+- `7 vs 3`
+- `4 vs 6`
+
+After loading a preset, you can add a 3rd, 4th, or 5th layer on top.
 
 ### Basic Mode
 
-Basic mode is for hearing the main cycle anchors clearly.
+Basic mode is for hearing the large structural anchors of each layer clearly.
 
-- Layer A plays the downbeat of each A measure
-- Layer B plays the downbeat of each B measure
-- Subdivision plays the constant pulse underneath
-- The grid still shows bar structure, pulse lines, and the moving playhead
+In basic mode:
 
-Use basic mode when you want to hear the large-scale `3 vs 4`, `5 vs 4`, `7 vs 3`, or `4 vs 6` relationship without extra internal rhythm detail.
+- every layer plays only the downbeat of each of its measures
+- the subdivision lane plays the constant pulse underneath
+- all active layers, from A through E, can run at the same time
+
+This is useful when you want to hear the large-scale relationship between multiple meters without extra internal rhythmic detail.
+
+Example:
+
+- Layer A = `3`
+- Layer B = `4`
+- Layer C = `5`
+- subdivision = quarter note
+
+You will hear the start of each `3/4`, `4/4`, and `5/4` measure against the same quarter-note pulse.
 
 ### Complex Mode
 
-Complex mode lets each layer use a repeating additive pattern inside its own measure.
+Complex mode lets every active layer use its own repeating additive pattern inside its own measure.
 
-Examples:
+Examples of valid patterns:
 
 - `3/8+3/8+2/8`
 - `1/4+1/4+1/2`
@@ -131,61 +168,32 @@ Examples:
 
 In complex mode:
 
-- each layer plays only the pattern onsets
+- each layer plays its pattern onsets instead of only the bar downbeat
 - the pattern repeats for every measure of that layer
 - the subdivision track still provides the constant pulse
-- the visualization keeps bar lines, pulse lines, pattern onsets, and the playhead
+- this works for 2, 3, 4, or 5 layers
+
+Example with 3 layers:
+
+- Layer A base: `4`
+- Layer B base: `3`
+- Layer C base: `5`
+- subdivision: quarter note
+- Pattern A: `3/8+3/8+2/8`
+- Pattern B: `1/4+1/4+1/4`
+- Pattern C: `2/4+1/4+1/4+1/4`
 
 ### Pattern Rules
 
 Each pattern must sum to exactly one measure of its layer.
 
-Example with base `4` and quarter-note subdivision:
+Example with quarter-note subdivision:
 
-- the measure length is `4/4`
-- `3/8+3/8+2/8` is valid
-- `3/8+3/8+1/8` is invalid
+- base `4` means the full measure is `4/4`
+- `3/8+3/8+2/8` is valid because it totals `4/4`
+- `3/8+3/8+1/8` is invalid because it does not fill the measure
 
 If a pattern is malformed or its total is wrong, the app shows a validation error and disables valid playback until the input is fixed.
-
-### How to Set Up a Polyrhythm
-
-#### Basic Example: 3 vs 4
-
-1. Set `Mode` to `basic`.
-2. Set `Shared subdivision` to `quarter note`.
-3. Set `Layer A beats / measure` to `3`.
-4. Set `Layer B beats / measure` to `4`.
-5. Set BPM.
-6. Press `Start`.
-
-What you will hear:
-
-- Layer A marks every 3-quarter-note measure start
-- Layer B marks every 4-quarter-note measure start
-- Subdivision gives the steady quarter-note pulse
-
-#### Complex Example
-
-1. Set `Mode` to `complex`.
-2. Choose the shared subdivision.
-3. Enter the base value for each layer.
-4. Enter a valid pattern for each layer.
-5. Press `Start`.
-
-Example:
-
-- Layer A base: `4`
-- Layer B base: `3`
-- Subdivision: `quarter note`
-- Pattern A: `3/8+3/8+2/8`
-- Pattern B: `1/4+1/4+1/4`
-
-What you will hear:
-
-- Layer A repeats the `3+3+2` onset structure in each 4-beat measure
-- Layer B repeats its own pattern in each 3-beat measure
-- Subdivision stays constant under both layers
 
 ### Visualization
 
@@ -193,15 +201,15 @@ The visualization panel shows:
 
 - the shared cycle length
 - the master grid resolution
-- Layer A lane
-- Layer B lane
-- subdivision lane
+- one lane for every active layer
+- one subdivision lane
 - measure boundaries
 - beat grid lines
 - active layer onsets
-- current playhead position
+- overlap counts between layers
+- the current playhead position
 
-The grid expands to use the available panel width and scrolls only when the cycle is too dense to display comfortably at full size.
+As you add more layers, the grid grows vertically so every layer keeps its own lane.
 
 ### Sounds and Mixing
 
@@ -211,12 +219,41 @@ Each track has its own:
 - volume slider
 - sound selector
 
-Available sounds:
+Available sounds now include:
 
 - click
+- clap
+- bongo
+- tom
+- snare
 - woodblock
 - cowbell
 - kick
-- snare
 
-This makes it easier to separate the two rhythm layers by ear.
+This makes it easier to separate 3, 4, or 5 layers by ear.
+
+### Suggested Practice Flow
+
+#### Basic Multi-Layer Setup
+
+1. Choose `basic` mode.
+2. Pick the shared subdivision.
+3. Set Layer A and Layer B.
+4. Add Layer C, D, or E if needed.
+5. Assign different sounds to the layers.
+6. Press `Start`.
+
+#### Complex Multi-Layer Setup
+
+1. Choose `complex` mode.
+2. Pick the shared subdivision.
+3. Set the measure size for each active layer.
+4. Enter a valid pattern for each active layer.
+5. Assign distinct metronome sounds.
+6. Press `Start`.
+
+### Keyboard Shortcuts
+
+- `Space`: start or pause
+- `S`: stop
+- `R`: reset
