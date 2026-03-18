@@ -13,7 +13,9 @@ import { buildTimeline } from './lib/timelineBuilder';
 import {
   DEFAULT_TRACKS,
   LAYER_IDS,
+  MAX_BPM,
   MAX_LAYER_COUNT,
+  MIN_BPM,
   MIN_LAYER_COUNT,
   SOUND_IDS,
   TRACK_IDS,
@@ -216,7 +218,9 @@ function sanitizeStoredSettings(rawValue: string | null): AppSettings {
     return {
       mode: parsed.mode === 'complex' ? 'complex' : 'basic',
       subdivision,
-      bpm: Number.isFinite(parsed.bpm) ? Number(parsed.bpm) : defaultSettings.bpm,
+      bpm: Number.isFinite(parsed.bpm)
+        ? clamp(Number(parsed.bpm), MIN_BPM, MAX_BPM)
+        : defaultSettings.bpm,
       layers: sanitizeStoredLayers(parsed, subdivisionDenominator),
       loop: typeof parsed.loop === 'boolean' ? parsed.loop : defaultSettings.loop,
       tracks: sanitizeTrackSettings(parsed.tracks),
@@ -286,8 +290,8 @@ export default function App() {
     };
     const parsedPatterns: Array<ParsedPattern | undefined> = settings.layers.map(() => undefined);
 
-    if (!Number.isFinite(settings.bpm) || settings.bpm < 20 || settings.bpm > 320) {
-      errors.bpm = 'Enter a BPM between 20 and 320.';
+    if (!Number.isFinite(settings.bpm) || settings.bpm < MIN_BPM || settings.bpm > MAX_BPM) {
+      errors.bpm = `Enter a BPM between ${MIN_BPM} and ${MAX_BPM}.`;
     }
 
     settings.layers.forEach((layer, index) => {
@@ -709,7 +713,7 @@ export default function App() {
       .slice(1)
       .map((time, index) => time - tapTimesRef.current[index]);
     const averageInterval = intervals.reduce((sum, interval) => sum + interval, 0) / intervals.length;
-    const nextBpm = clamp(Math.round(60000 / averageInterval), 20, 320);
+    const nextBpm = clamp(Math.round(60000 / averageInterval), MIN_BPM, MAX_BPM);
 
     setSettings((current) => ({
       ...current,

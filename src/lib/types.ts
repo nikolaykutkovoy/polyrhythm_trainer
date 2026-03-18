@@ -10,6 +10,10 @@ export const MIN_LAYER_COUNT = 2;
 
 export const MAX_LAYER_COUNT = LAYER_IDS.length;
 
+export const MIN_BPM = 20;
+
+export const MAX_BPM = 640;
+
 export type LayerId = (typeof LAYER_IDS)[number];
 
 export type TrackId = (typeof TRACK_IDS)[number];

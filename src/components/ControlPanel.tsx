@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import { MAX_BPM, MIN_BPM } from '../lib/types';
 import { PatternInputs } from './PatternInputs';
 import type { AppSettings, LayerId, Mode, Preset, SubdivisionKey } from '../lib/types';
 
@@ -114,8 +115,8 @@ export const ControlPanel = memo(function ControlPanel({
             <input
               id="bpm"
               type="number"
-              min={20}
-              max={320}
+              min={MIN_BPM}
+              max={MAX_BPM}
               step={1}
               className={bpmError ? 'input error' : 'input'}
               value={settings.bpm}

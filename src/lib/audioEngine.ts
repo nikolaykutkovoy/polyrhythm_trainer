@@ -15,8 +15,8 @@ interface AudioEngineOptions {
   onEnded?: () => void;
 }
 
-const LOOKAHEAD_MS = 25;
-const SCHEDULE_AHEAD_SECONDS = 0.15;
+const LOOKAHEAD_MS = 12;
+const SCHEDULE_AHEAD_SECONDS = 0.18;
 
 const TRACK_TUNING: Record<TrackId, number> = {
   A: 1.12,
